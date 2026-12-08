@@ -1,69 +1,71 @@
-import sys
 import re
-from operator import index
+import sys
 
-#Start AI patch 5.
-# src/vexleaf.py starter.vexleaf
-class Token():
-    def __init__(self, type, lexeme,val=None,errors=None):
-        self.__type=type
-        self.__raw_input=lexeme
-        self.__value=val
-        self.__errors=errors
+
+class Token:
+    def __init__(self, token_type, lexeme, val=None, errors=None):
+        self.__type = token_type
+        self.__raw_input = lexeme
+        self.__value = val
+        self.__errors = errors
+
     @property
     def type(self):
         return self.__type
+
     @property
     def raw_input(self):
         return self.__raw_input
+
     @property
     def val(self):
         return self.__value
+
     @val.setter
-    def val(self,new_val):
-        self.__value=new_val
+    def val(self, new_val):
+        self.__value = new_val
+
     @property
     def errors(self):
         return self.__errors
+
     def __str__(self):
         return str(self.val)
 
 
-def DFA(buffer,line_num=0,next_char=""):
+def DFA(buffer, line_num=0, next_char=""):
     """Classify one complete lexeme (with limited support for old DFA callers)."""
-    keywords = [
-        "int", "boolean", "if", "else", "return", "while", "print", "for",
-        "string", "class", "import", "float", "list", "Block", "array",
-        "inherits", "break", "continue"
-    ]
-    operators = [
-        ">=", ">", "=", "==", "<", "<=", "!", "!=", "+", "-", "*", "/",
+    keywords = {
+        "int", "boolean", "bool", "if", "else", "return", "while", "print",
+        "for", "string", "class", "import", "float", "list", "Block", "array",
+        "inherits", "break", "continue",
+    }
+    operators = {
+        ">=", ">", "=", "==", "<", "<=", "!", "!=", "+", "-", "*", "%", "/",
         "**", "++", "--", ".", "+=", "-=", "*=", "/=", ";", "{", "}",
-        ",", "(", ")", "[", "]"
-    ]
+        ",", "(", ")", "[", "]",
+    }
 
-    # Keep compatibility with callers that pass an operator prefix and its
-    # following character separately.
+    # Compatibility with older callers that provide an operator prefix and
+    # its following character separately.
     if buffer in {"<", ">", "=", "+", "-", "*", "/", "!"}:
         combined = buffer + next_char
         if combined in operators and len(combined) > len(buffer):
             return Token(combined, combined, None, line_num)
 
     if re.fullmatch(r'"(?:\\.|[^"\\])*"', buffer):
-        return Token("STRING", buffer, buffer[1:-1].replace(r'\"', '"').replace(r'\\', '\\'), line_num)
+        value = buffer[1:-1].replace(r'\"', '"').replace(r"\\", "\\")
+        return Token("STRING", buffer, value, line_num)
     if buffer.startswith('"'):
         return None
-
     if buffer in operators:
         return Token(buffer, buffer, None, line_num)
-
     if re.fullmatch(r"\d+\.\d+", buffer):
         return Token("FLOAT", buffer, float(buffer), line_num)
     if re.fullmatch(r"\d+", buffer):
         return Token("INT", buffer, int(buffer), line_num)
-
-    if buffer in {"True", "False"}:
-        return Token("BOOLEAN", buffer, buffer == "True", line_num)
+    if buffer in {"True", "False", "true", "false"}:
+        return Token("BOOLEAN", buffer, buffer.lower() == "true", line_num)
     if buffer in {"and", "or"}:
         return Token(buffer, buffer, None, line_num)
     if buffer in keywords:
@@ -74,294 +76,316 @@ def DFA(buffer,line_num=0,next_char=""):
 
 
 def scanner(source_code):
+    """Convert source text to tokens. Returns an error string on bad input."""
     line_num = 0
-    try:
-        token_list=[]
-        is_comment=False
-        i=0
-        operators = [
+    token_list = []
+    in_comment = False
+    i = 0
+    operators = sorted(
+        [
             ">=", "==", "<=", "!=", "**", "++", "--", "+=", "-=", "*=", "/=",
-            ">", "=", "<", "!", "+", "-", "*", "/", ".", ";", "{", "}",
-            ",", "(", ")", "[", "]"
-        ]
+            ">", "=", "<", "!", "+", "-", "*", "/", "%", ".", ";", "{", "}",
+            ",", "(", ")", "[", "]",
+        ],
+        key=len,
+        reverse=True,
+    )
 
-        while i < len(source_code):
-            if source_code.startswith("'''", i):
-                is_comment = not is_comment
-                i += 3
-                continue
-            if is_comment:
-                if source_code[i] == "\n":
-                    line_num += 1
-                i += 1
-                continue
+    while i < len(source_code):
+        if source_code.startswith("'''", i):
+            in_comment = not in_comment
+            i += 3
+            continue
+        if in_comment:
+            if source_code[i] == "\n":
+                line_num += 1
+            i += 1
+            continue
 
-            current = source_code[i]
-            if current.isspace():
-                if current == "\n":
-                    line_num += 1
-                i += 1
-                continue
+        current = source_code[i]
+        if current.isspace():
+            if current == "\n":
+                line_num += 1
+            i += 1
+            continue
 
-            if current == '"':
-                start = i
-                i += 1
-                escaped = False
-                while i < len(source_code):
-                    char = source_code[i]
-                    if char == "\n":
-                        line_num += 1
-                    if char == '"' and not escaped:
-                        i += 1
-                        break
-                    if char == "\\" and not escaped:
-                        escaped = True
-                    else:
-                        escaped = False
+        if current == '"':
+            start = i
+            start_line = line_num
+            i += 1
+            escaped = False
+            while i < len(source_code):
+                char = source_code[i]
+                if char == "\n" and not escaped:
+                    return f"String from line {start_line} is NOT complete."
+                if char == '"' and not escaped:
                     i += 1
+                    break
+                if char == "\\" and not escaped:
+                    escaped = True
                 else:
-                    return f"String from line {line_num} is NOT complete."
-                lexeme = source_code[start:i]
-                token = DFA(lexeme, line_num)
-                if not isinstance(token, Token):
-                    return f"A lexeme error occurred at line {line_num}."
-                token_list.append(token)
-                continue
+                    escaped = False
+                i += 1
+            else:
+                return f"String from line {start_line} is NOT complete."
+            lexeme = source_code[start:i]
+            token = DFA(lexeme, start_line)
+            if token is None:
+                return f"A lexeme error occurred at line {start_line}."
+            token_list.append(token)
+            continue
 
-            if current.isdigit():
-                match = re.match(r"\d+(?:\.\d+)?", source_code[i:])
-                lexeme = match.group(0)
-                end = i + len(lexeme)
-                # Reject malformed numeric continuations such as 12abc or 1.2.3.
-                if end < len(source_code) and (source_code[end].isalpha() or source_code[end] == "_" or source_code[end] == "."):
-                    return f"A lexeme error occurred at line {line_num}."
-                token = DFA(lexeme, line_num)
-                token_list.append(token)
-                i = end
-                continue
+        if current.isdigit():
+            match = re.match(r"\d+(?:\.\d+)?", source_code[i:])
+            lexeme = match.group(0)
+            end = i + len(lexeme)
+            if end < len(source_code) and (
+                source_code[end].isalpha() or source_code[end] == "_" or source_code[end] == "."
+            ):
+                return f"A lexeme error occurred at line {line_num}."
+            token_list.append(DFA(lexeme, line_num))
+            i = end
+            continue
 
-            if current.isalpha() or current == "_":
-                match = re.match(r"[_A-Za-z]\w*", source_code[i:])
-                lexeme = match.group(0)
-                token = DFA(lexeme, line_num)
-                if not isinstance(token, Token):
-                    return f"A lexeme error occurred at line {line_num}."
-                token_list.append(token)
-                i += len(lexeme)
-                continue
+        if current.isalpha() or current == "_":
+            match = re.match(r"[_A-Za-z]\w*", source_code[i:])
+            lexeme = match.group(0)
+            token = DFA(lexeme, line_num)
+            if token is None:
+                return f"A lexeme error occurred at line {line_num}."
+            token_list.append(token)
+            i += len(lexeme)
+            continue
 
-            matched_operator = next((op for op in operators if source_code.startswith(op, i)), None)
-            if matched_operator is not None:
-                token_list.append(Token(matched_operator, matched_operator, None, line_num))
-                i += len(matched_operator)
-                continue
+        matched_operator = next((op for op in operators if source_code.startswith(op, i)), None)
+        if matched_operator is not None:
+            token_list.append(Token(matched_operator, matched_operator, None, line_num))
+            i += len(matched_operator)
+            continue
 
-            return f"A lexeme error occurred at line {line_num}."
-
-        return token_list
-
-    except Exception:
         return f"A lexeme error occurred at line {line_num}."
 
+    if in_comment:
+        return f"Comment from line {line_num} is NOT complete."
+    return token_list
 
-#start AI patch
+
 def is_prefix_operator(expression, i):
     op = expression[i].type
-
-    # Logical negation is a prefix operator.
-    # The token "!=" is separate and remains binary.
     if op == "!":
         return True
-
     if op not in {"+", "-"}:
         return False
-
-    # A sign at the beginning is unary.
     if i == 0:
         return True
-
     previous = expression[i - 1].type
-
-    # These tokens indicate that an operand is expected next.
     return previous in {
-        "(", "+", "-", "*", "/", "**",
-        "=", "==", "!=", "<", "<=", ">", ">=",
-        "and", "or", "!", ",",
-        "+=", "-=", "*=", "/="
+        "(", "+", "-", "*", "/", "%", "**", "=", "==", "!=", "<", "<=", ">", ">=",
+        "and", "or", "!", ",", "+=", "-=", "*=", "/=",
     }
-#end AI patch.
 
 
 def find_break(expression, pattern, rightmost=True):
     depth = 0
     matches = []
-
     for i, token in enumerate(expression):
         if token.type == "(":
             depth += 1
             continue
-
         if token.type == ")":
             depth -= 1
+            if depth < 0:
+                raise SyntaxError("Unmatched closing parenthesis.")
             continue
-
-        if depth != 0:
+        if depth != 0 or not re.fullmatch(pattern, token.type):
             continue
-
-        if not re.fullmatch(pattern, token.type):
+        if token.type in {"+", "-"} and is_prefix_operator(expression, i):
             continue
-
-        # Don't treat unary signs as binary operators.
-        if token.type in {"+", "-"}:
-            if is_prefix_operator(expression, i):
-                continue
-
         matches.append(i)
-
+    if depth != 0:
+        raise SyntaxError("Unmatched opening parenthesis.")
     if not matches:
         return None
-
     return matches[-1] if rightmost else matches[0]
-#end AI patch
 
 
-def parser(expression,var_stack=0):
-    if not isinstance(var_stack,Var_Stack):
-        var_stack=Var_Stack()
+class AssignmentExpression:
+    """An assignment expression evaluated against the Var_Stack it was parsed with."""
 
+    def __init__(self, name, operator, expression, var_stack):
+        self.name = name
+        self.operator = operator
+        self.expression = expression
+        self.var_stack = var_stack
+
+
+def parser(expression, var_stack=0):
+    """Parse an expression into the interpreter's compact expression tree."""
+    if not isinstance(var_stack, Var_Stack):
+        var_stack = Var_Stack()
     if isinstance(expression, Token):
         expression = [expression]
     if not isinstance(expression, (list, tuple)):
         return expression
     expression = list(expression)
+    if not expression:
+        raise SyntaxError("An expression cannot be empty.")
 
     def has_outer_parentheses(expr):
-        if (
-            len(expr) < 2
-            or expr[0].type != "("
-            or expr[-1].type != ")"
-        ):
+        if len(expr) < 2 or expr[0].type != "(" or expr[-1].type != ")":
             return False
-
         depth = 0
-        for i, token in enumerate(expr):
+        for index, token in enumerate(expr):
             if token.type == "(":
                 depth += 1
             elif token.type == ")":
                 depth -= 1
             if depth < 0:
                 raise SyntaxError("Unmatched closing parenthesis.")
-            # The outer parentheses closed too early.
-            if depth == 0 and i < len(expr) - 1:
+            if depth == 0 and index < len(expr) - 1:
                 return False
-        return depth == 0
+        if depth != 0:
+            raise SyntaxError("Unmatched opening parenthesis.")
+        return True
 
-    # Remove parentheses enclosing the entire expression.
     while has_outer_parentheses(expression):
         expression = expression[1:-1]
-
     if not expression:
         raise SyntaxError("An expression cannot be empty.")
 
-    # Parse from lowest precedence to highest. Binary operators are split at
-    # the rightmost occurrence for left associativity; exponentiation is right
-    # associative. Recursive calls retain the same variable stack.
+    # Assignment is right-associative and only an identifier may be its target.
+    assign_index = find_break(expression, r"(?:=|\+=|-=|\*=|/=)", rightmost=False)
+    if assign_index is not None:
+        if assign_index != 1 or expression[0].type != "IDENTIFIER":
+            raise SyntaxError("The left side of an assignment must be a variable name.")
+        if assign_index == len(expression) - 1:
+            raise SyntaxError("Missing assigned value.")
+        return AssignmentExpression(
+            expression[0].raw_input,
+            expression[assign_index].type,
+            parser(expression[assign_index + 1 :], var_stack),
+            var_stack,
+        )
+
+    # Support prefix and postfix increment/decrement (useful in for headers).
+    if len(expression) == 2 and expression[0].type == "IDENTIFIER" and expression[1].type in {"++", "--"}:
+        return AssignmentExpression(
+            expression[0].raw_input,
+            "+=" if expression[1].type == "++" else "-=",
+            1,
+            var_stack,
+        )
+    if len(expression) == 2 and expression[0].type in {"++", "--"} and expression[1].type == "IDENTIFIER":
+        return AssignmentExpression(
+            expression[1].raw_input,
+            "+=" if expression[0].type == "++" else "-=",
+            1,
+            var_stack,
+        )
+
     precedence = [
-        ("binary", r"(=)", True),
-        ("binary", r"(?:==|!=)", True),
         ("binary", r"or", True),
         ("binary", r"and", True),
+        ("binary", r"(?:==|!=)", True),
         ("binary", r"(?:<=|>=|<|>)", True),
         ("binary", r"[+\-]", True),
-        ("binary", r"[*/]", True),
-        # Unary signs bind less tightly than exponentiation.
-        ("prefix", r"[-+]", False),
+        ("binary", r"[*/%]", True),
+        ("prefix", r"[-+!]", False),
         ("binary", r"\*\*", False),
-        # Logical negation binds tightly.
-        ("prefix", r"!", False)
     ]
-
     for kind, pattern, rightmost in precedence:
         if kind == "binary":
-            selection = find_break(expression,pattern,rightmost=rightmost)
+            selection = find_break(expression, pattern, rightmost=rightmost)
             if selection is not None:
                 if selection == 0 or selection == len(expression) - 1:
                     raise SyntaxError("Missing operand for operator.")
                 return [
-                    parser(expression[:selection],var_stack),
+                    parser(expression[:selection], var_stack),
                     expression[selection],
-                    parser(expression[selection + 1:],var_stack)
+                    parser(expression[selection + 1 :], var_stack),
                 ]
-        elif expression and re.fullmatch(pattern,expression[0].type):
+        elif expression and re.fullmatch(pattern, expression[0].type):
             if len(expression) == 1:
                 raise SyntaxError("Missing operand for prefix operator.")
-            # Unary node: [operator, operand]
-            return [expression[0],parser(expression[1:],var_stack)]
+            return [expression[0], parser(expression[1:], var_stack)]
 
-    # Resolve identifiers by their lexeme, not by the token category.
     if len(expression) == 1:
         token = expression[0]
         if token.type == "IDENTIFIER":
             return var_stack.access(token.raw_input)
-        if token.type in {"INT", "FLOAT", "STRING", "BOOLEAN", "Boolean"}:
+        if token.type in {"INT", "FLOAT", "STRING", "BOOLEAN"}:
             return token.val
         raise SyntaxError(f"Unexpected token {token.raw_input!r} in expression.")
-
     raise SyntaxError("Could not parse expression.")
-    #End AI patch of original parser submission.
+
+
+def _evaluate(parse_tree):
+    if isinstance(parse_tree, AssignmentExpression):
+        value = _evaluate(parse_tree.expression)
+        operator = parse_tree.operator
+        if operator != "=":
+            old_value = parse_tree.var_stack.access(parse_tree.name)
+            if operator == "+=":
+                value = old_value + value
+            elif operator == "-=":
+                value = old_value - value
+            elif operator == "*=":
+                value = old_value * value
+            elif operator == "/=":
+                value = old_value / value
+        parse_tree.var_stack.change(parse_tree.name, value)
+        return parse_tree.var_stack.access(parse_tree.name)
+
+    if isinstance(parse_tree, Token):
+        return parse_tree.val
+    if not isinstance(parse_tree, (list, tuple)):
+        return parse_tree
+
+    if len(parse_tree) == 3:
+        left_tree, operator_token, right_tree = parse_tree
+        op = operator_token.type if isinstance(operator_token, Token) else operator_token
+        left = _evaluate(left_tree)
+        # Preserve normal short-circuit behavior for logical operators.
+        if op == "and":
+            return bool(left) and bool(_evaluate(right_tree))
+        if op == "or":
+            return bool(left) or bool(_evaluate(right_tree))
+        right = _evaluate(right_tree)
+        operations = {
+            "+": lambda: left + right,
+            "-": lambda: left - right,
+            "*": lambda: left * right,
+            "/": lambda: left / right,
+            "%": lambda: left % right,
+            "**": lambda: left**right,
+            "<=": lambda: left <= right,
+            ">=": lambda: left >= right,
+            ">": lambda: left > right,
+            "<": lambda: left < right,
+            "==": lambda: left == right,
+            "!=": lambda: left != right,
+        }
+        if op not in operations:
+            raise ValueError(f"Unsupported operator {op!r}.")
+        return operations[op]()
+
+    if len(parse_tree) == 2:
+        operator_token, operand_tree = parse_tree
+        op = operator_token.type if isinstance(operator_token, Token) else operator_token
+        operand = _evaluate(operand_tree)
+        if op == "!":
+            return not bool(operand)
+        if op == "-":
+            return -operand
+        if op == "+":
+            return +operand
+    raise ValueError("Invalid parse tree.")
 
 
 def evaluation(parse_tree):
+    """Compatibility wrapper: retain the original failure sentinel."""
     try:
-        if isinstance(parse_tree, Token):
-            return parse_tree.val
-
-        if not isinstance(parse_tree, (list, tuple)):
-            return parse_tree
-
-        if len(parse_tree)==3:
-            operator=parse_tree[1]
-            op = operator.type if isinstance(operator, Token) else operator
-            if op == "+":
-                return evaluation(parse_tree[0])+evaluation(parse_tree[2])
-            if op == "-":
-                return evaluation(parse_tree[0])-evaluation(parse_tree[2])
-            if op == "*":
-                return evaluation(parse_tree[0])*evaluation(parse_tree[2])
-            if op == "/":
-                return evaluation(parse_tree[0])/evaluation(parse_tree[2])
-            if op == "**":
-                return evaluation(parse_tree[0])**evaluation(parse_tree[2])
-            if op == "<=":
-                return evaluation(parse_tree[0])<=evaluation(parse_tree[2])
-            if op == ">=":
-                return evaluation(parse_tree[0])>=evaluation(parse_tree[2])
-            if op == ">":
-                return evaluation(parse_tree[0])>evaluation(parse_tree[2])
-            if op == "<":
-                return evaluation(parse_tree[0])<evaluation(parse_tree[2])
-            if op == "==":
-                return evaluation(parse_tree[0])==evaluation(parse_tree[2])
-            if op == "!=":
-                return evaluation(parse_tree[0])!=evaluation(parse_tree[2])
-            if op == "and":
-                return bool(evaluation(parse_tree[0])) and bool(evaluation(parse_tree[2]))
-            if op == "or":
-                return bool(evaluation(parse_tree[0])) or bool(evaluation(parse_tree[2]))
-            if op == "=":
-                raise ValueError("Assignment is a statement, not an expression.")
-
-        if len(parse_tree)==2:
-            operator=parse_tree[0]
-            op = operator.type if isinstance(operator, Token) else operator
-            if op == "!":
-                return not bool(evaluation(parse_tree[1]))
-            if op == "-":
-                return -evaluation(parse_tree[1])
-            if op == "+":
-                return +evaluation(parse_tree[1])
-
-        raise ValueError("Invalid parse tree.")
+        return _evaluate(parse_tree)
     except Exception:
         return "Failed to evaluate."
 
@@ -371,257 +395,401 @@ def print_run(statement):
 
 
 class Var_Stack:
+    """Lexically scoped variables, stored in separate maps by declared type."""
+
+    TYPE_NAMES = {
+        "int": 0,
+        "integer": 0,
+        "boolean": 1,
+        "bool": 1,
+        "float": 2,
+        "string": 3,
+    }
+
     def __init__(self):
-        self.__float_var_stack=[{}]
-        self.__int_var_stack=[{}]
-        self.__string_var_stack=[{}]
-        self.__bool_var_stack=[{}]
-        # Type indices intentionally follow the language's declaration order:
-        # int=0, boolean=1, float=2, string=3.
-        self.__var_list=[ self.__int_var_stack, self.__bool_var_stack,self.__float_var_stack,self.__string_var_stack]
+        self.__int_var_stack = [{}]
+        self.__bool_var_stack = [{}]
+        self.__float_var_stack = [{}]
+        self.__string_var_stack = [{}]
+        # Public language type order: int, boolean, float, string.
+        self.__var_list = [
+            self.__int_var_stack,
+            self.__bool_var_stack,
+            self.__float_var_stack,
+            self.__string_var_stack,
+        ]
 
     def push(self):
-       self.__int_var_stack.append({})
-       self.__float_var_stack.append({})
-       self.__string_var_stack.append({})
-       self.__bool_var_stack.append({})
-
-    def declare(self,name,type=0,val=None):
-        type_names = {"int": 0, "integer": 0, "boolean": 1, "bool": 1, "float": 2, "string": 3}
-        if isinstance(name, Token):
-            name = name.raw_input
-        if not isinstance(name, str) or not name:
-            raise ValueError("A variable must have a non-empty name.")
-        if isinstance(type, str):
-            type = type_names.get(type.lower(), -1)
-        if not isinstance(type, int) or type < 0 or type >= len(self.__var_list):
-            raise ValueError("Unknown variable type.")
-        if isinstance(val, Token):
-            val = val.val
-
-        # Redeclaration replaces a binding only in the current block.
         for stack in self.__var_list:
-            stack[-1].pop(name, None)
-
-        if type == 3:  # String
-            if val is None:
-                converted = ""
-            else:
-                converted = str(val)
-                if len(converted) >= 2 and converted[0] == '"' and converted[-1] == '"':
-                    converted = converted[1:-1]
-            self.__string_var_stack[-1][name] = converted
-            return converted
-
-        if type == 2:  # Float
-            try:
-                converted = 0.0 if val is None else float(val)
-            except (TypeError, ValueError):
-                converted = 0.0
-            self.__float_var_stack[-1][name] = converted
-            return converted
-
-        if type == 1:  # Boolean
-            if isinstance(val, str):
-                normalized = val.strip().lower()
-                if normalized in {"true", "1"}:
-                    converted = True
-                elif normalized in {"false", "0", ""}:
-                    converted = False
-                else:
-                    converted = bool(val)
-            else:
-                converted = bool(val) if val is not None else False
-            self.__bool_var_stack[-1][name] = converted
-            return converted
-
-        # Integer
-        try:
-            converted = 0 if val is None else int(val)
-        except (TypeError, ValueError, OverflowError):
-            converted = 0
-        self.__int_var_stack[-1][name] = converted
-        return converted
-
-    def is_empty(self):
-       return not any(scope for stack in self.__var_list for scope in stack)
+            stack.append({})
 
     def pull(self):
         if len(self.__int_var_stack) == 1:
             raise IndexError("Cannot remove the global variable scope.")
-        # Pop all four type dictionaries from the same lexical scope.
         return [stack.pop() for stack in self.__var_list]
 
-    def access(self,name):
-        # Search innermost-to-outermost scope first, then the type maps within
-        # that scope. This preserves shadowing even when a variable changes type.
-        for scope_index in range(len(self.__int_var_stack)-1, -1, -1):
-            for stack in self.__var_list:
-                if name in stack[scope_index]:
-                    return stack[scope_index][name]
-        raise NameError(f"Within this stack of blocks, variable {name} has not been declared.")
-
-    def change(self,name,new_val,type=0):
-        type_names = {"int": 0, "integer": 0, "boolean": 1, "bool": 1, "float": 2, "string": 3}
-        requested_type = type_names.get(type.lower(), -1) if isinstance(type, str) else type
-        if not isinstance(requested_type, int) or requested_type < 0 or requested_type >= len(self.__var_list):
+    @staticmethod
+    def _type_index(type_value):
+        if isinstance(type_value, str):
+            type_value = Var_Stack.TYPE_NAMES.get(type_value.lower(), -1)
+        if not isinstance(type_value, int) or type_value not in range(4):
             raise ValueError("Unknown variable type.")
-        if isinstance(new_val, Token):
-            new_val = new_val.val
+        return type_value
 
-        for scope_index in range(len(self.__int_var_stack)-1, -1, -1):
+    @staticmethod
+    def _convert(value, type_index, default_on_error=False):
+        """Convert to a declared type; declaration mismatches use that type's default."""
+        defaults = {0: 0, 1: False, 2: 0.0, 3: ""}
+        try:
+            if type_index == 0:
+                # int(float_value) deliberately truncates toward zero.
+                return int(value)
+            if type_index == 1:
+                if isinstance(value, str):
+                    normalized = value.strip().lower()
+                    if normalized in {"true", "1"}:
+                        return True
+                    if normalized in {"false", "0", ""}:
+                        return False
+                    raise ValueError("Not a boolean literal")
+                if isinstance(value, (int, float, bool)):
+                    return bool(value)
+                raise ValueError("Not a boolean value")
+            if type_index == 2:
+                return float(value)
+            if type_index == 3:
+                return "" if value is None else str(value)
+        except (TypeError, ValueError, OverflowError):
+            if default_on_error:
+                return defaults[type_index]
+            raise
+        return defaults[type_index]
+
+    def declare(self, name, type=0, val=None):
+        if isinstance(name, Token):
+            name = name.raw_input
+        if not isinstance(name, str) or not name:
+            raise ValueError("A variable must have a non-empty name.")
+        type_index = self._type_index(type)
+        defaults = {0: 0, 1: False, 2: 0.0, 3: ""}
+        if val is None:
+            converted = defaults[type_index]
+        else:
+            # Declarations are type-checked: a mismatched initializer gets
+            # the declared type's default. int -> float is the one widening
+            # conversion accepted at declaration time. Later assignments use
+            # _convert(), which coerces to the variable's existing type.
+            matches_declared_type = (
+                (type_index == 0 and isinstance(val, int) and not isinstance(val, bool))
+                or (type_index == 1 and isinstance(val, bool))
+                or (type_index == 2 and isinstance(val, (int, float)) and not isinstance(val, bool))
+                or (type_index == 3 and isinstance(val, str))
+            )
+            converted = (
+                self._convert(val, type_index, default_on_error=True)
+                if matches_declared_type
+                else defaults[type_index]
+            )
+
+        # A declaration with the same name replaces only the current scope's
+        # binding; outer bindings remain visible after the scope is popped.
+        for stack in self.__var_list:
+            stack[-1].pop(name, None)
+        self.__var_list[type_index][-1][name] = converted
+        return converted
+
+    def is_empty(self):
+        return not any(scope for stack in self.__var_list for scope in stack)
+
+    def has(self, name):
+        try:
+            self._find_binding(name)
+            return True
+        except NameError:
+            return False
+
+    def _find_binding(self, name):
+        for scope_index in range(len(self.__int_var_stack) - 1, -1, -1):
             for type_index, stack in enumerate(self.__var_list):
-                if name not in stack[scope_index]:
-                    continue
-                # type=0 is also the historical default argument, so it means
-                # infer the existing variable type; an explicit nonzero type
-                # can still be used to validate the requested destination.
-                if requested_type != 0 and requested_type != type_index:
-                    continue
+                if name in stack[scope_index]:
+                    return scope_index, type_index, stack
+        raise NameError(
+            f"Within this stack of blocks, variable {name} has not been declared."
+        )
 
-                if type_index == 0:
+    def access(self, name):
+        scope_index, _type_index, stack = self._find_binding(name)
+        return stack[scope_index][name]
+
+    def declared_type(self, name):
+        _scope_index, type_index, _stack = self._find_binding(name)
+        return ("int", "boolean", "float", "string")[type_index]
+
+    def change(self, name, new_val, type=0):
+        scope_index, type_index, stack = self._find_binding(name)
+        # Historically type=0 was the default/infer-existing-type marker.
+        if type not in (None, 0) and self._type_index(type) != type_index:
+            raise TypeError(
+                f"Variable {name} is declared as {self.declared_type(name)}, not {type}."
+            )
+        try:
+            converted = self._convert(new_val, type_index, default_on_error=False)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(
+                f"Cannot assign {new_val!r} to {self.declared_type(name)} variable {name}."
+            ) from error
+        stack[scope_index][name] = converted
+        return converted
+
+
+class _BreakSignal(Exception):
+    pass
+
+
+class _ContinueSignal(Exception):
+    pass
+
+#Start AI code 6.
+class Interpreter:
+    """Statement executor for declarations, assignments, blocks and control flow."""
+
+    DECLARATION_TYPES = {"int": 0, "boolean": 1, "bool": 1, "float": 2, "string": 3}
+    ASSIGNMENT_TYPES = {"=", "+=", "-=", "*=", "/="}
+
+    def __init__(self, tokens, var_stack=None):
+        self.tokens = tokens
+        self.var_stack = var_stack or Var_Stack()
+
+    @staticmethod
+    def _matching(tokens, start, opening="(", closing=")"):
+        if start >= len(tokens) or tokens[start].type != opening:
+            raise SyntaxError(f"Expected {opening!r}.")
+        depth = 0
+        for index in range(start, len(tokens)):
+            if tokens[index].type == opening:
+                depth += 1
+            elif tokens[index].type == closing:
+                depth -= 1
+                if depth == 0:
+                    return index
+        raise SyntaxError(f"Missing matching {closing!r}.")
+
+    def _statement_end(self, start, limit):
+        """Return the token index immediately after one complete statement."""
+        if start >= limit:
+            return limit
+        kind = self.tokens[start].type
+        if kind == "{":
+            return self._matching(self.tokens[:limit], start, "{", "}") + 1
+        if kind in {"if", "while", "for"}:
+            if start + 1 >= limit or self.tokens[start + 1].type != "(":
+                raise SyntaxError(f"Expected '(' after {kind}.")
+            close = self._matching(self.tokens[:limit], start + 1)
+            body_start = close + 1
+            body_end = self._statement_end(body_start, limit)
+            if kind == "if" and body_end < limit and self.tokens[body_end].type == "else":
+                return self._statement_end(body_end + 1, limit)
+            return body_end
+
+        paren_depth = 0
+        bracket_depth = 0
+        for index in range(start, limit):
+            token_type = self.tokens[index].type
+            if token_type == "(":
+                paren_depth += 1
+            elif token_type == ")":
+                paren_depth -= 1
+            elif token_type == "[":
+                bracket_depth += 1
+            elif token_type == "]":
+                bracket_depth -= 1
+            elif token_type == ";" and paren_depth == 0 and bracket_depth == 0:
+                return index + 1
+        return limit
+
+    @staticmethod
+    def _split_for_header(header_tokens):
+        pieces = []
+        start = 0
+        depth = 0
+        for index, token in enumerate(header_tokens):
+            if token.type == "(":
+                depth += 1
+            elif token.type == ")":
+                depth -= 1
+            elif token.type == ";" and depth == 0:
+                pieces.append(header_tokens[start:index])
+                start = index + 1
+        pieces.append(header_tokens[start:])
+        if len(pieces) != 3:
+            raise SyntaxError("A for loop requires initializer; condition; update.")
+        return pieces
+
+    def _evaluate_tokens(self, expression_tokens):
+        if not expression_tokens:
+            raise SyntaxError("An expression cannot be empty.")
+        tree = parser(expression_tokens, self.var_stack)
+        try:
+            return _evaluate(tree)
+        except Exception as error:
+            raise RuntimeError(str(error)) from error
+
+    def _execute_simple(self, statement_tokens):
+        tokens = list(statement_tokens)
+        if tokens and tokens[-1].type == ";":
+            tokens.pop()
+        if not tokens:
+            return None
+
+        first = tokens[0].type
+        if first == "print":
+            if len(tokens) == 1:
+                raise SyntaxError("print requires an expression.")
+            value = self._evaluate_tokens(tokens[1:])
+            print_run(value)
+            return value
+
+        if first in self.DECLARATION_TYPES:
+            if len(tokens) < 2 or tokens[1].type != "IDENTIFIER":
+                raise SyntaxError(f"Expected a variable name after {tokens[0].raw_input}.")
+            name = tokens[1].raw_input
+            if len(tokens) == 2:
+                initial_value = None
+            elif tokens[2].type == "=":
+                if len(tokens) == 3:
+                    raise SyntaxError(f"Missing initial value for {name}.")
+                initial_value = self._evaluate_tokens(tokens[3:])
+            else:
+                raise SyntaxError(f"Unexpected token {tokens[2].raw_input!r} in declaration.")
+            return self.var_stack.declare(name, self.DECLARATION_TYPES[first], initial_value)
+
+        if first == "break":
+            raise _BreakSignal()
+        if first == "continue":
+            raise _ContinueSignal()
+        if first == "return":
+            return self._evaluate_tokens(tokens[1:]) if len(tokens) > 1 else None
+
+        # Assignment is an expression, so the same parser path is used by
+        # regular statements, for-loop initializers, and for-loop updates.
+        if first == "IDENTIFIER" or first in {"++", "--"}:
+            result = self._evaluate_tokens(tokens)
+            return result
+        raise SyntaxError(f"Unexpected token {tokens[0].raw_input!r}.")
+
+    def _execute_statement(self, start, limit):
+        if start >= limit:
+            return limit
+        token_type = self.tokens[start].type
+        if token_type == ";":
+            return start + 1
+
+        if token_type == "{":
+            close = self._matching(self.tokens[:limit], start, "{", "}")
+            self.var_stack.push()
+            try:
+                index = start + 1
+                while index < close:
+                    next_index = self._execute_statement(index, close)
+                    if next_index <= index:
+                        print("Interpreter made no progress in block.")
+                        exit()
+                    index = next_index
+            finally:
+                self.var_stack.pull()
+            return close + 1
+
+        if token_type in {"if", "while", "for"}:
+            if start + 1 >= limit or self.tokens[start + 1].type != "(":
+                exit(print(f"Expected '(' after {token_type}."))
+            header_close = self._matching(self.tokens[:limit], start + 1)
+            header = self.tokens[start + 2 : header_close]
+            body_start = header_close + 1
+            body_end = self._statement_end(body_start, limit)
+
+            if token_type == "if":
+                condition = self._evaluate_tokens(header)
+                if bool(condition):
+                    self._execute_statement(body_start, body_end)
+                elif body_end < limit and self.tokens[body_end].type == "else":
+                    else_start = body_end + 1
+                    else_end = self._statement_end(else_start, limit)
+                    self._execute_statement(else_start, else_end)
+                if body_end < limit and self.tokens[body_end].type == "else":
+                    return self._statement_end(body_end + 1, limit)
+                return body_end
+
+            if token_type == "while":
+                while bool(self._evaluate_tokens(header)):
                     try:
-                        converted = int(new_val)
-                    except (TypeError, ValueError, OverflowError):
-                        raise ValueError(f"Cannot assign {new_val!r} to integer variable {name}.")
-                elif type_index == 1:
-                    if isinstance(new_val, str):
-                        normalized = new_val.strip().lower()
-                        if normalized in {"true", "1"}:
-                            converted = True
-                        elif normalized in {"false", "0", ""}:
-                            converted = False
-                        else:
-                            converted = bool(new_val)
-                    else:
-                        converted = bool(new_val)
-                elif type_index == 2:
+                        self._execute_statement(body_start, body_end)
+                    except _ContinueSignal:
+                        continue
+                    except _BreakSignal:
+                        break
+                return body_end
+
+            # for loop: a dedicated scope keeps an initializer declaration
+            # local to the loop and is removed after the loop completes.
+            initializer, condition_tokens, update = self._split_for_header(header)
+            self.var_stack.push()
+            try:
+                if initializer:
+                    self._execute_simple(initializer)
+                while not condition_tokens or bool(self._evaluate_tokens(condition_tokens)):
+                    should_break = False
                     try:
-                        converted = float(new_val)
-                    except (TypeError, ValueError, OverflowError):
-                        raise ValueError(f"Cannot assign {new_val!r} to float variable {name}.")
-                else:
-                    converted = str(new_val)
-                    if len(converted) >= 2 and converted[0] == '"' and converted[-1] == '"':
-                        converted = converted[1:-1]
+                        self._execute_statement(body_start, body_end)
+                    except _ContinueSignal:
+                        pass
+                    except _BreakSignal:
+                        should_break = True
+                    if should_break:
+                        break
+                    if update:
+                        self._evaluate_tokens(update)
+            finally:
+                self.var_stack.pull()
+            return body_end
 
-                stack[scope_index][name] = converted
-                return 0
+        end = self._statement_end(start, limit)
+        self._execute_simple(self.tokens[start:end])
+        return end
 
-        raise NameError(f"Within this stack of blocks, variable {name} has not been declared.")
+    def run(self):
+        index = 0
+        while index < len(self.tokens):
+            next_index = self._execute_statement(index, len(self.tokens))
+            if next_index <= index:
+                raise RuntimeError("Interpreter made no progress.")
+            index = next_index
+        return self.var_stack
 
 
-if __name__=='__main__':
-    if len(sys.argv) != 2:
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    if len(argv) != 2:
         print("Usage: python vexleaf.py <source-file>")
-        sys.exit(1)
+        return 1
 
     try:
-        with open(sys.argv[1], "r", encoding="utf-8") as in_file:
+        with open(argv[1], "r", encoding="utf-8") as in_file:
             source_tokens = scanner(in_file.read())
     except OSError as error:
         print(f"Could not open source file: {error}")
-        sys.exit(1)
+        return 1
 
     if isinstance(source_tokens, str):
         print(source_tokens)
-        sys.exit(1)
+        return 1
 
-    var_hold=Var_Stack()
-    i=0
-    declaration_types = {"int": 0, "boolean": 1, "float": 2, "string": 3}
+    try:
+        Interpreter(source_tokens).run()
+    except Exception as error:
+        print(f"Runtime error: {error}")
+        return 1
+    return 0
+#End AI patch and upgrade 6.
 
-    while i < len(source_tokens):
-        current = source_tokens[i]
-
-        if current.type == ";":
-            i += 1
-            continue
-
-        if current.type == "print":
-            i += 1
-            expression_tokens=[]
-            while i < len(source_tokens) and source_tokens[i].type != ";":
-                expression_tokens.append(source_tokens[i])
-                i += 1
-            if i >= len(source_tokens):
-                print("Failed to close statement.")
-                sys.exit(1)
-            print_run(evaluation(parser(expression_tokens,var_hold)))
-            i += 1
-            continue
-
-        if current.type in declaration_types:
-            declared_type = declaration_types[current.type]
-            i += 1
-            if i >= len(source_tokens) or source_tokens[i].type != "IDENTIFIER":
-                print(f"Expected a variable name after {current.raw_input}.")
-                sys.exit(1)
-            variable_name = source_tokens[i].raw_input
-            i += 1
-            initial_value = None
-            if i < len(source_tokens) and source_tokens[i].type == "=":
-                i += 1
-                expression_tokens=[]
-                while i < len(source_tokens) and source_tokens[i].type != ";":
-                    expression_tokens.append(source_tokens[i])
-                    i += 1
-                if not expression_tokens:
-                    print(f"Missing initial value for {variable_name}.")
-                    sys.exit(1)
-                initial_value = evaluation(parser(expression_tokens,var_hold))
-            else:
-                while i < len(source_tokens) and source_tokens[i].type != ";":
-                    print(f"Unexpected token {source_tokens[i].raw_input!r} in declaration.")
-                    sys.exit(1)
-            if i >= len(source_tokens):
-                print("Failed to close statement.")
-                sys.exit(1)
-            var_hold.declare(variable_name,declared_type,initial_value)
-            i += 1
-            continue
-        if current.type == "{":
-            var_hold.push()
-            continue
-        if current.type=="}":
-            var_hold.pull()
-
-        if current.type == "IDENTIFIER":
-            variable_name = current.raw_input
-            i += 1
-            if i >= len(source_tokens) or source_tokens[i].type not in {"=", "+=", "-=", "*=", "/="}:
-                print(f"Expected an assignment after variable {variable_name}.")
-                sys.exit(1)
-            assignment_operator = source_tokens[i].type
-            i += 1
-            expression_tokens=[]
-            while i < len(source_tokens) and source_tokens[i].type != ";":
-                expression_tokens.append(source_tokens[i])
-                i += 1
-            if i >= len(source_tokens):
-                print("Failed to close statement.")
-                sys.exit(1)
-            if not expression_tokens:
-                print(f"Missing assigned value for {variable_name}.")
-                sys.exit(1)
-            new_value = evaluation(parser(expression_tokens,var_hold))
-            if new_value == "Failed to evaluate.":
-                print(new_value)
-                sys.exit(1)
-            if assignment_operator != "=":
-                old_value = var_hold.access(variable_name)
-                if assignment_operator == "+=":
-                    new_value = old_value + new_value
-                elif assignment_operator == "-=":
-                    new_value = old_value - new_value
-                elif assignment_operator == "*=":
-                    new_value = old_value * new_value
-                elif assignment_operator == "/=":
-                    new_value = old_value / new_value
-            var_hold.change(variable_name,new_value)
-            i += 1
-            continue
-
-        print(f"Unexpected token {current.raw_input!r}.")
-        sys.exit(1)
-        #End AI patch of code made for lab 5.
+if __name__ == "__main__":
+    sys.exit(main())
