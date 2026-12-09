@@ -31,7 +31,7 @@ class Token:
 
     def __str__(self):
         return str(self.val)
-
+call_elegible={}
 
 def DFA(buffer, line_num=0, next_char=""):
     """Classify one complete lexeme (with limited support for old DFA callers)."""
@@ -319,9 +319,9 @@ def parser(expression, var_stack=0):
     raise SyntaxError("Could not parse expression.")
 
 
-def _evaluate(parse_tree):
+def evaluate(parse_tree):
     if isinstance(parse_tree, AssignmentExpression):
-        value = _evaluate(parse_tree.expression)
+        value = evaluate(parse_tree.expression)
         operator = parse_tree.operator
         if operator != "=":
             old_value = parse_tree.var_stack.access(parse_tree.name)
@@ -344,13 +344,13 @@ def _evaluate(parse_tree):
     if len(parse_tree) == 3:
         left_tree, operator_token, right_tree = parse_tree
         op = operator_token.type if isinstance(operator_token, Token) else operator_token
-        left = _evaluate(left_tree)
+        left = evaluate(left_tree)
         # Preserve normal short-circuit behavior for logical operators.
         if op == "and":
-            return bool(left) and bool(_evaluate(right_tree))
+            return bool(left) and bool(evaluate(right_tree))
         if op == "or":
-            return bool(left) or bool(_evaluate(right_tree))
-        right = _evaluate(right_tree)
+            return bool(left) or bool(evaluate(right_tree))
+        right = evaluate(right_tree)
         operations = {
             "+": lambda: left + right,
             "-": lambda: left - right,
@@ -372,7 +372,7 @@ def _evaluate(parse_tree):
     if len(parse_tree) == 2:
         operator_token, operand_tree = parse_tree
         op = operator_token.type if isinstance(operator_token, Token) else operator_token
-        operand = _evaluate(operand_tree)
+        operand = evaluate(operand_tree)
         if op == "!":
             return not bool(operand)
         if op == "-":
@@ -385,14 +385,37 @@ def _evaluate(parse_tree):
 def evaluation(parse_tree):
     """Compatibility wrapper: retain the original failure sentinel."""
     try:
-        return _evaluate(parse_tree)
+        return evaluate(parse_tree)
     except Exception:
         return "Failed to evaluate."
 
 
 def print_run(statement):
     print(statement)
+class Vexleaf_Callable:
+    def __init__(self,name,parameter_list,source_code,var_stack=None,return_type=-4):
+        self.name=name
+        self.parameters=parameter_list
+        self.in_program=source_code
+        self.parent_var=var_stack or Var_Stack()
+        self.out_type=return_type
 
+    def call(self,arguments):
+        #Run function by arguements list.
+        if len(arguments)==self.arity():
+             self.parent_var.push()
+             for i in range(len(self.parameters)):
+                 j=evaluate(parser(arguments[i],self.parent_var))
+                 #Pass by evaluator.
+                 self.parent_var.declare(self.parameters[i],DFA(j).type,j)
+             try:
+                 return Interpreter(self.in_program,self.parent_var,self.out_type).run()
+             except Exception as error:
+                 print(f"Runtime error: {error}")
+                 return 1
+
+    def arity(self):
+        return len(self.parameters)
 
 class Var_Stack:
     """Lexically scoped variables, stored in separate maps by declared type."""
@@ -503,8 +526,7 @@ class Var_Stack:
 
     def has(self, name):
         try:
-            self._find_binding(name)
-            return True
+            return self._find_binding(name)
         except NameError:
             return False
 
@@ -512,7 +534,7 @@ class Var_Stack:
         for scope_index in range(len(self.__int_var_stack) - 1, -1, -1):
             for type_index, stack in enumerate(self.__var_list):
                 if name in stack[scope_index]:
-                    return scope_index, type_index, stack
+                    return [scope_index, type_index, stack]
         raise NameError(
             f"Within this stack of blocks, variable {name} has not been declared."
         )
@@ -556,9 +578,12 @@ class Interpreter:
     DECLARATION_TYPES = {"int": 0, "boolean": 1, "bool": 1, "float": 2, "string": 3}
     ASSIGNMENT_TYPES = {"=", "+=", "-=", "*=", "/="}
 
-    def __init__(self, tokens, var_stack=None):
+    def __init__(self, tokens, var_stack=None,return_type=-1):
         self.tokens = tokens
         self.var_stack = var_stack or Var_Stack()
+        self.return_type=return_type
+        self.return_val=None
+        self.return_halt=False
 
     @staticmethod
     def _matching(tokens, start, opening="(", closing=")"):
@@ -630,7 +655,7 @@ class Interpreter:
             raise SyntaxError("An expression cannot be empty.")
         tree = parser(expression_tokens, self.var_stack)
         try:
-            return _evaluate(tree)
+            return evaluate(tree)
         except Exception as error:
             raise RuntimeError(str(error)) from error
 
@@ -668,7 +693,10 @@ class Interpreter:
         if first == "continue":
             raise _ContinueSignal()
         if first == "return":
-            return self._evaluate_tokens(tokens[1:]) if len(tokens) > 1 else None
+            self.return_halt=True
+            self.return_val= self._evaluate_tokens(tokens[1:]) if len(tokens) > 1 else None
+            return self.return_val
+
 
         # Assignment is an expression, so the same parser path is used by
         # regular statements, for-loop initializers, and for-loop updates.
@@ -683,6 +711,31 @@ class Interpreter:
         token_type = self.tokens[start].type
         if token_type == ";":
             return start + 1
+        if token_type=="Block":
+            label=[self.tokens[i].type for i in range(start,start+4)]
+            types={"int":0,"boolean":1,"float":2,"string":3}
+            try:
+                type_index=types[label[1].type]
+            except:
+                type_index=-4
+            if label[-1]!="(":
+                raise SyntaxError("The parameters are required.")
+            parameter_end=self._matching(self.tokens[:limit],start)
+            i=start+5
+            parameters=[]
+            while i<=parameter_end:
+                if self.tokens[i].type=="IDENTIFIER":
+                    parameters.append(self.tokens[i].raw_input)
+            function_end=self._matching(self.tokens[:limit], start, "{", "}")
+            if self.tokens[parameter_end+1].type!="{":
+                raise SyntaxError("This function failed to open.")
+            function_block=self.tokens[parameter_end+1:function_end+1]
+            call_elegible[label[-2]]=Vexleaf_Callable(label[-2],parameters,function_block,self.var_stack,type_index)
+            return function_end+1
+
+
+
+
 
         if token_type == "{":
             close = self._matching(self.tokens[:limit], start, "{", "}")
@@ -720,7 +773,7 @@ class Interpreter:
                 return body_end
 
             if token_type == "while":
-                while bool(self._evaluate_tokens(header)):
+                while bool(self._evaluate_tokens(header)) and not self.return_halt:
                     try:
                         self._execute_statement(body_start, body_end)
                     except _ContinueSignal:
@@ -736,7 +789,7 @@ class Interpreter:
             try:
                 if initializer:
                     self._execute_simple(initializer)
-                while not condition_tokens or bool(self._evaluate_tokens(condition_tokens)):
+                while not condition_tokens or bool(self._evaluate_tokens(condition_tokens))and not self.return_halt:
                     should_break = False
                     try:
                         self._execute_statement(body_start, body_end)
@@ -763,7 +816,20 @@ class Interpreter:
             if next_index <= index:
                 raise RuntimeError("Interpreter made no progress.")
             index = next_index
-        return self.var_stack
+            if self.return_halt:
+                try:
+                    if self.return_type==0:
+                        return int(self.return_val)
+                    if self.return_type==1:
+                        return bool(self.return_val)
+                    if self.return_type==2:
+                        return float(self.return_val)
+                    if self.return_type==3:
+                        return f"{self.return_val}"
+                finally:
+                    return None
+
+        return None
 
 
 def main(argv=None):
@@ -782,6 +848,7 @@ def main(argv=None):
     if isinstance(source_tokens, str):
         print(source_tokens)
         return 1
+
 
     try:
         Interpreter(source_tokens).run()
