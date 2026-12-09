@@ -3,7 +3,10 @@ import sys
 
 
 class Token:
+    """Represent one lexical token and its source and converted values."""
+
     def __init__(self, token_type, lexeme, val=None, errors=None):
+        """Initialize a token with its kind, original text, value, and optional errors."""
         self.__type = token_type
         self.__raw_input = lexeme
         self.__value = val
@@ -11,25 +14,31 @@ class Token:
 
     @property
     def type(self):
+        """Return the token category."""
         return self.__type
 
     @property
     def raw_input(self):
+        """Return the original source lexeme represented by the token."""
         return self.__raw_input
 
     @property
     def val(self):
+        """Return the token value after lexical conversion."""
         return self.__value
 
     @val.setter
     def val(self, new_val):
+        """Set the token's converted value."""
         self.__value = new_val
 
     @property
     def errors(self):
+        """Return any errors associated with the token."""
         return self.__errors
 
     def __str__(self):
+        """Return the token value as displayable text."""
         return str(self.val)
 call_elegible={}
 
@@ -149,6 +158,11 @@ def scanner(source_code):
 
         if current.isalpha() or current == "_":
             match = re.match(r"[_A-Za-z]\w*", source_code[i:])
+            # The language's identifier syntax is ASCII-led. A Unicode
+            # alphabetic character may enter this branch, but must produce
+            # the normal lexical error rather than an AttributeError.
+            if match is None:
+                return f"A lexeme error occurred at line {line_num}."
             lexeme = match.group(0)
             token = DFA(lexeme, line_num)
             if token is None:
@@ -171,6 +185,7 @@ def scanner(source_code):
 
 
 def is_prefix_operator(expression, i):
+    """Determine whether a plus or minus token is being used as a prefix operator."""
     op = expression[i].type
     if op == "!":
         return True
@@ -186,6 +201,7 @@ def is_prefix_operator(expression, i):
 
 
 def find_break(expression, pattern, rightmost=True):
+    """Find an operator at the current parenthesis depth in an expression."""
     depth = 0
     matches = []
     for i, token in enumerate(expression):
@@ -210,19 +226,89 @@ def find_break(expression, pattern, rightmost=True):
 
 
 class AssignmentExpression:
-    """An assignment expression evaluated against the Var_Stack it was parsed with."""
+    """Represent an assignment that writes to a variable when evaluated."""
 
     def __init__(self, name, operator, expression, var_stack):
+        """Store the assignment target, operator, value tree, and variable stack."""
         self.name = name
         self.operator = operator
         self.expression = expression
         self.var_stack = var_stack
 
 
-def parser(expression, var_stack=0):
-    """Parse an expression into the interpreter's compact expression tree."""
+class VariableExpression:
+    """Represent a variable lookup that occurs when an expression is evaluated."""
+
+    def __init__(self, name, var_stack):
+        """Store the variable name and scope stack to consult at evaluation time."""
+        self.name = name
+        self.var_stack = var_stack
+
+
+class IncrementExpression:
+    """Represent a prefix or postfix increment/decrement operation."""
+
+    def __init__(self, name, delta, prefix, var_stack):
+        """Store the target variable, increment amount, position, and scope stack."""
+        self.name = name
+        self.delta = delta
+        self.prefix = prefix
+        self.var_stack = var_stack
+
+
+class FunctionCallExpression:
+    """Represent a function call embedded in an expression."""
+
+    def __init__(self, function, arguments):
+        """Store a callable and the already-parsed argument expression trees."""
+        self.function = function
+        self.arguments = arguments
+
+
+def _split_call_arguments(tokens):
+    """Split call arguments at commas outside nested parentheses and brackets."""
+    if not tokens:
+        return []
+
+    arguments = []
+    start = 0
+    paren_depth = 0
+    bracket_depth = 0
+    for index, token in enumerate(tokens):
+        if token.type == "(":
+            paren_depth += 1
+        elif token.type == ")":
+            paren_depth -= 1
+            if paren_depth < 0:
+                raise SyntaxError("Unmatched closing parenthesis in function arguments.")
+        elif token.type == "[":
+            bracket_depth += 1
+        elif token.type == "]":
+            bracket_depth -= 1
+            if bracket_depth < 0:
+                raise SyntaxError("Unmatched closing bracket in function arguments.")
+        elif token.type == "," and paren_depth == 0 and bracket_depth == 0:
+            if index == start:
+                raise SyntaxError("A function argument cannot be empty.")
+            arguments.append(tokens[start:index])
+            start = index + 1
+
+    if paren_depth != 0:
+        raise SyntaxError("Unmatched opening parenthesis in function arguments.")
+    if bracket_depth != 0:
+        raise SyntaxError("Unmatched opening bracket in function arguments.")
+    if start == len(tokens):
+        raise SyntaxError("A function argument cannot be empty.")
+    arguments.append(tokens[start:])
+    return arguments
+
+
+def parser(expression, var_stack=0, function_registry=None):
+    """Parse an expression using the supplied variable and function environments."""
     if not isinstance(var_stack, Var_Stack):
         var_stack = Var_Stack()
+    if function_registry is None:
+        function_registry = call_elegible
     if isinstance(expression, Token):
         expression = [expression]
     if not isinstance(expression, (list, tuple)):
@@ -232,6 +318,7 @@ def parser(expression, var_stack=0):
         raise SyntaxError("An expression cannot be empty.")
 
     def has_outer_parentheses(expr):
+        """Check whether the outermost pair encloses the entire expression."""
         if len(expr) < 2 or expr[0].type != "(" or expr[-1].type != ")":
             return False
         depth = 0
@@ -263,23 +350,23 @@ def parser(expression, var_stack=0):
         return AssignmentExpression(
             expression[0].raw_input,
             expression[assign_index].type,
-            parser(expression[assign_index + 1 :], var_stack),
+            parser(expression[assign_index + 1 :], var_stack, function_registry),
             var_stack,
         )
 
-    # Support prefix and postfix increment/decrement (useful in for headers).
+    # Preserve the distinct result values of prefix and postfix increment/decrement.
     if len(expression) == 2 and expression[0].type == "IDENTIFIER" and expression[1].type in {"++", "--"}:
-        return AssignmentExpression(
+        return IncrementExpression(
             expression[0].raw_input,
-            "+=" if expression[1].type == "++" else "-=",
-            1,
+            1 if expression[1].type == "++" else -1,
+            False,
             var_stack,
         )
     if len(expression) == 2 and expression[0].type in {"++", "--"} and expression[1].type == "IDENTIFIER":
-        return AssignmentExpression(
+        return IncrementExpression(
             expression[1].raw_input,
-            "+=" if expression[0].type == "++" else "-=",
-            1,
+            1 if expression[0].type == "++" else -1,
+            True,
             var_stack,
         )
 
@@ -300,19 +387,59 @@ def parser(expression, var_stack=0):
                 if selection == 0 or selection == len(expression) - 1:
                     raise SyntaxError("Missing operand for operator.")
                 return [
-                    parser(expression[:selection], var_stack),
+                    parser(expression[:selection], var_stack, function_registry),
                     expression[selection],
-                    parser(expression[selection + 1 :], var_stack),
+                    parser(expression[selection + 1 :], var_stack, function_registry),
                 ]
         elif expression and re.fullmatch(pattern, expression[0].type):
             if len(expression) == 1:
                 raise SyntaxError("Missing operand for prefix operator.")
-            return [expression[0], parser(expression[1:], var_stack)]
+            return [expression[0], parser(expression[1:], var_stack, function_registry)]
+
+    # A call is an identifier followed by one complete parenthesized argument
+    # list. Its evaluated result is used anywhere a variable value is accepted.
+    if (
+        len(expression) >= 3
+        and expression[0].type == "IDENTIFIER"
+        and expression[1].type == "("
+    ):
+        depth = 0
+        closing_index = None
+        for index in range(1, len(expression)):
+            if expression[index].type == "(":
+                depth += 1
+            elif expression[index].type == ")":
+                depth -= 1
+                if depth < 0:
+                    raise SyntaxError("Unmatched closing parenthesis in function call.")
+                if depth == 0:
+                    closing_index = index
+                    break
+        if closing_index != len(expression) - 1:
+            raise SyntaxError("Unexpected tokens after function call.")
+
+        function_name = expression[0].raw_input
+        try:
+            function = function_registry[function_name]
+        except KeyError as error:
+            raise NameError(f"Function {function_name!r} has not been declared.") from error
+
+        argument_tokens = expression[2:closing_index]
+        argument_trees = [
+            parser(argument, var_stack, function_registry)
+            for argument in _split_call_arguments(argument_tokens)
+        ]
+        if len(argument_trees) != function.arity():
+            raise TypeError(
+                f"Function {function_name!r} expects {function.arity()} argument(s), "
+                f"but received {len(argument_trees)}."
+            )
+        return FunctionCallExpression(function, argument_trees)
 
     if len(expression) == 1:
         token = expression[0]
         if token.type == "IDENTIFIER":
-            return var_stack.access(token.raw_input)
+            return VariableExpression(token.raw_input, var_stack)
         if token.type in {"INT", "FLOAT", "STRING", "BOOLEAN"}:
             return token.val
         raise SyntaxError(f"Unexpected token {token.raw_input!r} in expression.")
@@ -320,6 +447,21 @@ def parser(expression, var_stack=0):
 
 
 def evaluate(parse_tree):
+    """Evaluate a parsed expression tree and return its resulting value."""
+    if isinstance(parse_tree, VariableExpression):
+        return parse_tree.var_stack.access(parse_tree.name)
+
+    if isinstance(parse_tree, FunctionCallExpression):
+        arguments = [evaluate(argument) for argument in parse_tree.arguments]
+        return parse_tree.function.call(arguments)
+
+    if isinstance(parse_tree, IncrementExpression):
+        old_value = parse_tree.var_stack.access(parse_tree.name)
+        new_value = parse_tree.var_stack.change(
+            parse_tree.name, old_value + parse_tree.delta
+        )
+        return new_value if parse_tree.prefix else old_value
+
     if isinstance(parse_tree, AssignmentExpression):
         value = evaluate(parse_tree.expression)
         operator = parse_tree.operator
@@ -383,7 +525,7 @@ def evaluate(parse_tree):
 
 
 def evaluation(parse_tree):
-    """Compatibility wrapper: retain the original failure sentinel."""
+    """Evaluate a tree while preserving the legacy failure-string interface."""
     try:
         return evaluate(parse_tree)
     except Exception:
@@ -391,30 +533,87 @@ def evaluation(parse_tree):
 
 
 def print_run(statement):
+    """Print a value produced by a language print statement."""
     print(statement)
-class Vexleaf_Callable:
-    def __init__(self,name,parameter_list,source_code,var_stack=None,return_type=-4):
-        self.name=name
-        self.parameters=parameter_list
-        self.in_program=source_code
-        self.parent_var=var_stack or Var_Stack()
-        self.out_type=return_type
 
-    def call(self,arguments):
-        #Run function by arguements list.
-        if len(arguments)==self.arity():
-             self.parent_var.push()
-             for i in range(len(self.parameters)):
-                 j=evaluate(parser(arguments[i],self.parent_var))
-                 #Pass by evaluator.
-                 self.parent_var.declare(self.parameters[i],DFA(j).type,j)
-             try:
-                 return Interpreter(self.in_program,self.parent_var,self.out_type).run()
-             except Exception as error:
-                 print(f"Runtime error: {error}")
-                 return 1
+
+class Vexleaf_Callable:
+    """Store a user-defined function and execute it in a temporary local scope."""
+
+    def __init__(self, name, parameter_list, source_code, var_stack=None, return_type=-4,
+                 function_registry=None):
+        """Initialize a function, its typed parameters, body tokens, and closure stack."""
+        self.name = name
+        self.parameters = []
+        for parameter in parameter_list:
+            if isinstance(parameter, tuple):
+                parameter_name, parameter_type = parameter
+            else:
+                parameter_name, parameter_type = parameter, None
+            self.parameters.append((parameter_name, parameter_type))
+        self.in_program = list(source_code)
+        self.parent_var = var_stack if var_stack is not None else Var_Stack()
+        self.out_type = return_type
+        self.function_registry = (
+            function_registry if function_registry is not None else call_elegible
+        )
+
+    def call(self, arguments):
+        """Run the function with evaluated argument values and always restore scope."""
+        if len(arguments) != self.arity():
+            raise TypeError(
+                f"Function {self.name!r} expects {self.arity()} argument(s), "
+                f"but received {len(arguments)}."
+            )
+
+        # Evaluate all arguments in the caller's scope before introducing
+        # parameter names that could shadow caller variables.
+        self.parent_var.push()
+        try:
+            for (parameter_name, parameter_type), value in zip(self.parameters, arguments):
+                if parameter_type is None:
+                    if isinstance(value, bool):
+                        parameter_type = 1
+                    elif isinstance(value, int):
+                        parameter_type = 0
+                    elif isinstance(value, float):
+                        parameter_type = 2
+                    elif isinstance(value, str):
+                        parameter_type = 3
+                    else:
+                        raise TypeError(
+                            f"Cannot infer a Vexleaf parameter type for {value!r}."
+                        )
+                # Function arguments must satisfy the declared parameter type.
+                # Match Var_Stack.declare's exact-type rules, including int-to-float widening.
+                compatible = (
+                    (parameter_type == 0 and isinstance(value, int) and not isinstance(value, bool))
+                    or (parameter_type == 1 and isinstance(value, bool))
+                    or (parameter_type == 2 and isinstance(value, (int, float)) and not isinstance(value, bool))
+                    or (parameter_type == 3 and isinstance(value, str))
+                )
+                if not compatible:
+                    expected_type = ("int", "boolean", "float", "string")[parameter_type]
+                    raise TypeError(
+                        f"Argument for parameter {parameter_name!r} of function {self.name!r} "
+                        f"must be {expected_type}, not {type(value).__name__}."
+                    )
+                self.parent_var.declare(parameter_name, parameter_type, value)
+
+            result = Interpreter(
+                self.in_program, self.parent_var, self.out_type,
+                function_registry=self.function_registry
+            ).run()
+            if self.out_type in range(4) and result is None:
+                raise RuntimeError(
+                    f"Function {self.name!r} completed without returning a value."
+                )
+            return result
+        finally:
+            self.parent_var.pull()
 
     def arity(self):
+        """Return the number of declared parameters."""
         return len(self.parameters)
 
 class Var_Stack:
@@ -430,6 +629,7 @@ class Var_Stack:
     }
 
     def __init__(self):
+        """Create the four typed variable stacks with a global scope."""
         self.__int_var_stack = [{}]
         self.__bool_var_stack = [{}]
         self.__float_var_stack = [{}]
@@ -443,16 +643,34 @@ class Var_Stack:
         ]
 
     def push(self):
+        """Push a new lexical scope onto every variable-type stack."""
         for stack in self.__var_list:
             stack.append({})
 
+    def capture(self):
+        """Create a variable environment sharing visible bindings but not scope lists."""
+        captured = Var_Stack()
+        captured.__int_var_stack = list(self.__int_var_stack)
+        captured.__bool_var_stack = list(self.__bool_var_stack)
+        captured.__float_var_stack = list(self.__float_var_stack)
+        captured.__string_var_stack = list(self.__string_var_stack)
+        captured.__var_list = [
+            captured.__int_var_stack,
+            captured.__bool_var_stack,
+            captured.__float_var_stack,
+            captured.__string_var_stack,
+        ]
+        return captured
+
     def pull(self):
+        """Pop the current lexical scope while preserving the global scope."""
         if len(self.__int_var_stack) == 1:
             raise IndexError("Cannot remove the global variable scope.")
         return [stack.pop() for stack in self.__var_list]
 
     @staticmethod
     def _type_index(type_value):
+        """Normalize a type name or index to the internal type index."""
         if isinstance(type_value, str):
             type_value = Var_Stack.TYPE_NAMES.get(type_value.lower(), -1)
         if not isinstance(type_value, int) or type_value not in range(4):
@@ -489,6 +707,7 @@ class Var_Stack:
         return defaults[type_index]
 
     def declare(self, name, type=0, val=None):
+        """Declare or replace a variable in the current scope."""
         if isinstance(name, Token):
             name = name.raw_input
         if not isinstance(name, str) or not name:
@@ -522,15 +741,18 @@ class Var_Stack:
         return converted
 
     def is_empty(self):
+        """Return whether all scopes contain no declared variables."""
         return not any(scope for stack in self.__var_list for scope in stack)
 
     def has(self, name):
+        """Return whether a variable is declared in any visible scope."""
         try:
             return self._find_binding(name)
         except NameError:
             return False
 
     def _find_binding(self, name):
+        """Find the nearest visible binding and its type stack."""
         for scope_index in range(len(self.__int_var_stack) - 1, -1, -1):
             for type_index, stack in enumerate(self.__var_list):
                 if name in stack[scope_index]:
@@ -540,14 +762,17 @@ class Var_Stack:
         )
 
     def access(self, name):
+        """Return the value of the nearest visible variable binding."""
         scope_index, _type_index, stack = self._find_binding(name)
         return stack[scope_index][name]
 
     def declared_type(self, name):
+        """Return the language type name of a declared variable."""
         _scope_index, type_index, _stack = self._find_binding(name)
         return ("int", "boolean", "float", "string")[type_index]
 
     def change(self, name, new_val, type=0):
+        """Convert and assign a new value to an existing variable."""
         scope_index, type_index, stack = self._find_binding(name)
         # Historically type=0 was the default/infer-existing-type marker.
         if type not in (None, 0) and self._type_index(type) != type_index:
@@ -565,11 +790,11 @@ class Var_Stack:
 
 
 class _BreakSignal(Exception):
-    pass
+    """Internal control-flow signal used to exit the nearest loop."""
 
 
 class _ContinueSignal(Exception):
-    pass
+    """Internal control-flow signal used to advance the nearest loop."""
 
 #Start AI code 6.
 class Interpreter:
@@ -578,15 +803,18 @@ class Interpreter:
     DECLARATION_TYPES = {"int": 0, "boolean": 1, "bool": 1, "float": 2, "string": 3}
     ASSIGNMENT_TYPES = {"=", "+=", "-=", "*=", "/="}
 
-    def __init__(self, tokens, var_stack=None,return_type=-1):
+    def __init__(self, tokens, var_stack=None, return_type=-1, function_registry=None):
+        """Initialize statement execution with tokens and its variable/function environments."""
         self.tokens = tokens
-        self.var_stack = var_stack or Var_Stack()
+        self.var_stack = var_stack if var_stack is not None else Var_Stack()
+        self.function_registry = function_registry if function_registry is not None else {}
         self.return_type=return_type
         self.return_val=None
         self.return_halt=False
 
     @staticmethod
     def _matching(tokens, start, opening="(", closing=")"):
+        """Find the matching closing delimiter for an opening token."""
         if start >= len(tokens) or tokens[start].type != opening:
             raise SyntaxError(f"Expected {opening!r}.")
         depth = 0
@@ -599,11 +827,63 @@ class Interpreter:
                     return index
         raise SyntaxError(f"Missing matching {closing!r}.")
 
+    def _parse_function_declaration(self, start, limit):
+        """Validate a Block declaration and return its signature and body bounds."""
+        type_indices = {"int": 0, "boolean": 1, "bool": 1, "float": 2, "string": 3}
+        if start + 3 >= limit or self.tokens[start + 3].type != "(":
+            raise SyntaxError("A function declaration requires a parameter list.")
+        if start + 2 >= limit or self.tokens[start + 2].type != "IDENTIFIER":
+            raise SyntaxError("A function declaration requires a function name.")
+
+        return_type_name = self.tokens[start + 1].type
+        if return_type_name not in type_indices:
+            raise SyntaxError(f"Unsupported function return type {return_type_name!r}.")
+        function_name = self.tokens[start + 2].raw_input
+        parameter_end = self._matching(self.tokens[:limit], start + 3)
+
+        parameters = []
+        parameter_tokens = self.tokens[start + 4:parameter_end]
+        index = 0
+        while index < len(parameter_tokens):
+            if index + 1 >= len(parameter_tokens):
+                raise SyntaxError("Each function parameter requires a type and a name.")
+            parameter_type_name = parameter_tokens[index].type
+            parameter_name_token = parameter_tokens[index + 1]
+            if parameter_type_name not in type_indices:
+                raise SyntaxError(f"Unsupported parameter type {parameter_type_name!r}.")
+            if parameter_name_token.type != "IDENTIFIER":
+                raise SyntaxError("Each function parameter requires an identifier name.")
+            parameter_name = parameter_name_token.raw_input
+            if any(existing_name == parameter_name for existing_name, _ in parameters):
+                raise SyntaxError(f"Duplicate function parameter {parameter_name!r}.")
+            parameters.append((parameter_name, type_indices[parameter_type_name]))
+            index += 2
+            if index < len(parameter_tokens):
+                if parameter_tokens[index].type != ",":
+                    raise SyntaxError("Function parameters must be separated by commas.")
+                index += 1
+                if index == len(parameter_tokens):
+                    raise SyntaxError("A function parameter cannot be omitted.")
+
+        body_start = parameter_end + 1
+        if body_start >= limit or self.tokens[body_start].type != "{":
+            raise SyntaxError("A function declaration must be followed by a body block.")
+        body_end = self._matching(self.tokens[:limit], body_start, "{", "}")
+        return (
+            function_name,
+            type_indices[return_type_name],
+            parameters,
+            body_start,
+            body_end,
+        )
+
     def _statement_end(self, start, limit):
         """Return the token index immediately after one complete statement."""
         if start >= limit:
             return limit
         kind = self.tokens[start].type
+        if kind == "Block":
+            return self._parse_function_declaration(start, limit)[4] + 1
         if kind == "{":
             return self._matching(self.tokens[:limit], start, "{", "}") + 1
         if kind in {"if", "while", "for"}:
@@ -634,6 +914,7 @@ class Interpreter:
 
     @staticmethod
     def _split_for_header(header_tokens):
+        """Split a for-loop header into initializer, condition, and update tokens."""
         pieces = []
         start = 0
         depth = 0
@@ -651,15 +932,17 @@ class Interpreter:
         return pieces
 
     def _evaluate_tokens(self, expression_tokens):
+        """Parse and evaluate a token sequence in the current variable scope."""
         if not expression_tokens:
             raise SyntaxError("An expression cannot be empty.")
-        tree = parser(expression_tokens, self.var_stack)
+        tree = parser(expression_tokens, self.var_stack, self.function_registry)
         try:
             return evaluate(tree)
         except Exception as error:
             raise RuntimeError(str(error)) from error
 
     def _execute_simple(self, statement_tokens):
+        """Execute a simple statement such as print, declaration, return, or assignment."""
         tokens = list(statement_tokens)
         if tokens and tokens[-1].type == ";":
             tokens.pop()
@@ -693,8 +976,14 @@ class Interpreter:
         if first == "continue":
             raise _ContinueSignal()
         if first == "return":
-            self.return_halt=True
-            self.return_val= self._evaluate_tokens(tokens[1:]) if len(tokens) > 1 else None
+            if len(tokens) == 1:
+                if self.return_type in range(4):
+                    raise SyntaxError("A typed function must return a value.")
+                return_value = None
+            else:
+                return_value = self._evaluate_tokens(tokens[1:])
+            self.return_val = return_value
+            self.return_halt = True
             return self.return_val
 
 
@@ -706,34 +995,30 @@ class Interpreter:
         raise SyntaxError(f"Unexpected token {tokens[0].raw_input!r}.")
 
     def _execute_statement(self, start, limit):
+        """Execute one statement and return the next token index to process."""
         if start >= limit:
             return limit
         token_type = self.tokens[start].type
         if token_type == ";":
             return start + 1
-        if token_type=="Block":
-            label=[self.tokens[i].type for i in range(start,start+4)]
-            types={"int":0,"boolean":1,"float":2,"string":3}
-            try:
-                type_index=types[label[1].type]
-            except:
-                type_index=-4
-            if label[-1]!="(":
-                raise SyntaxError("The parameters are required.")
-            parameter_end=self._matching(self.tokens[:limit],start)
-            i=start+5
-            parameters=[]
-            while i<=parameter_end:
-                if self.tokens[i].type=="IDENTIFIER":
-                    parameters.append(self.tokens[i].raw_input)
-            function_end=self._matching(self.tokens[:limit], start, "{", "}")
-            if self.tokens[parameter_end+1].type!="{":
-                raise SyntaxError("This function failed to open.")
-            function_block=self.tokens[parameter_end+1:function_end+1]
-            call_elegible[label[-2]]=Vexleaf_Callable(label[-2],parameters,function_block,self.var_stack,type_index)
-            return function_end+1
-
-
+        if token_type == "Block":
+            (
+                function_name,
+                return_type,
+                parameters,
+                body_start,
+                body_end,
+            ) = self._parse_function_declaration(start, limit)
+            function_body = self.tokens[body_start:body_end + 1]
+            self.function_registry[function_name] = Vexleaf_Callable(
+                function_name,
+                parameters,
+                function_body,
+                self.var_stack.capture(),
+                return_type,
+                self.function_registry,
+            )
+            return body_end + 1
 
 
 
@@ -745,16 +1030,17 @@ class Interpreter:
                 while index < close:
                     next_index = self._execute_statement(index, close)
                     if next_index <= index:
-                        print("Interpreter made no progress in block.")
-                        exit()
+                        raise RuntimeError("Interpreter made no progress in block.")
                     index = next_index
+                    if self.return_halt:
+                        break
             finally:
                 self.var_stack.pull()
             return close + 1
 
         if token_type in {"if", "while", "for"}:
             if start + 1 >= limit or self.tokens[start + 1].type != "(":
-                exit(print(f"Expected '(' after {token_type}."))
+                raise SyntaxError(f"Expected '(' after {token_type}.")
             header_close = self._matching(self.tokens[:limit], start + 1)
             header = self.tokens[start + 2 : header_close]
             body_start = header_close + 1
@@ -789,7 +1075,7 @@ class Interpreter:
             try:
                 if initializer:
                     self._execute_simple(initializer)
-                while not condition_tokens or bool(self._evaluate_tokens(condition_tokens))and not self.return_halt:
+                while (not condition_tokens or bool(self._evaluate_tokens(condition_tokens))) and not self.return_halt:
                     should_break = False
                     try:
                         self._execute_statement(body_start, body_end)
@@ -810,6 +1096,7 @@ class Interpreter:
         return end
 
     def run(self):
+        """Execute the interpreter token stream and return a function result when requested."""
         index = 0
         while index < len(self.tokens):
             next_index = self._execute_statement(index, len(self.tokens))
@@ -817,22 +1104,15 @@ class Interpreter:
                 raise RuntimeError("Interpreter made no progress.")
             index = next_index
             if self.return_halt:
-                try:
-                    if self.return_type==0:
-                        return int(self.return_val)
-                    if self.return_type==1:
-                        return bool(self.return_val)
-                    if self.return_type==2:
-                        return float(self.return_val)
-                    if self.return_type==3:
-                        return f"{self.return_val}"
-                finally:
-                    return None
+                if self.return_type in range(4):
+                    return Var_Stack._convert(self.return_val, self.return_type)
+                return None
 
         return None
 
 
 def main(argv=None):
+    """Run a Vexleaf source file supplied on the command line."""
     argv = sys.argv if argv is None else argv
     if len(argv) != 2:
         print("Usage: python vexleaf.py <source-file>")
