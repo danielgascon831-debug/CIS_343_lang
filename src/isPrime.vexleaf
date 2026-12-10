@@ -1,0 +1,19 @@
+Block boolean is_prime(int n) {
+    if (n < 2) {
+        return false;
+    }
+
+    for (int i = 2; i * i <= n; i++) {
+      if (n % i == 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+print is_prime(2);
+print is_prime(19);
+print is_prime(18);
+print is_prime(1);
+print is_prime(29);
+print is_prime(123456787);
