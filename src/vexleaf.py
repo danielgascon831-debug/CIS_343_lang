@@ -158,11 +158,6 @@ def scanner(source_code):
 
         if current.isalpha() or current == "_":
             match = re.match(r"[_A-Za-z]\w*", source_code[i:])
-            # The language's identifier syntax is ASCII-led. A Unicode
-            # alphabetic character may enter this branch, but must produce
-            # the normal lexical error rather than an AttributeError.
-            if match is None:
-                return f"A lexeme error occurred at line {line_num}."
             lexeme = match.group(0)
             token = DFA(lexeme, line_num)
             if token is None:
@@ -1030,7 +1025,8 @@ class Interpreter:
                 while index < close:
                     next_index = self._execute_statement(index, close)
                     if next_index <= index:
-                        raise RuntimeError("Interpreter made no progress in block.")
+                        print("Interpreter made no progress in block.")
+                        exit()
                     index = next_index
                     if self.return_halt:
                         break
@@ -1040,7 +1036,7 @@ class Interpreter:
 
         if token_type in {"if", "while", "for"}:
             if start + 1 >= limit or self.tokens[start + 1].type != "(":
-                raise SyntaxError(f"Expected '(' after {token_type}.")
+                exit(print(f"Expected '(' after {token_type}."))
             header_close = self._matching(self.tokens[:limit], start + 1)
             header = self.tokens[start + 2 : header_close]
             body_start = header_close + 1
