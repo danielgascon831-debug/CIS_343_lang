@@ -18,7 +18,7 @@ print is_prime(18);
 print is_prime(1); print is_prime(1029);
 print is_prime(29);
 print is_prime(123456787); print is_prime(3);
-print is_prime(4201) and False; print !is_prime(201);
+print is_prime(4201) and False; print !is_prime(201)+34*63;
 
 for ( int y=-400; y<=664;y++){print 4*(y+1);print 4*(y+1)+is_prime(y);print y;print is_prime(y);}
 
