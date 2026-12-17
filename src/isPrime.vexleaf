@@ -1,3 +1,16 @@
+int will_come=(4+78-33*(44+3+11+9*8))*24;
+if (will_come%2==0){will_come++;}
+
+Block int how_much_prime(int start,int end){
+int counter=0;
+if (end<start){return start;}
+for(start;start<=end;start++){if (is_prime(start)){counter++;
+print "Prime number is:"; print start;
+print "counted";
+print counter;} else { print start; print "Is a composite number.";
+print counter;}}
+return counter;
+}
 
 Block boolean is_prime(int n) {
     if (n < 2) {
@@ -12,15 +25,18 @@ Block boolean is_prime(int n) {
 
     return true;
 }
-print is_prime(2);
+
+print is_prime(2*5);
 print is_prime(19);
 print is_prime(18);
 print is_prime(1); print is_prime(1029);
 print is_prime(29);
 print is_prime(123456787); print is_prime(3);
-print is_prime(4201) and False; print !is_prime(201)+34*63;
+print is_prime(4201) and False; print !is_prime(201)+34*63; print how_much_prime(-8928,4000**36);
+print "made it this far " int intx= 34+43*how_much_prime(-2000,will_come)-450*-3457+(34*-65-1); print "made it";
+print intx;
+print(3+is_prime(intx));
 
-for ( int y=-400; y<=664;y++){print 4*(y+1);print 4*(y+1)+is_prime(y);print y;print is_prime(y);}
 
 
 

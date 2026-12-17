@@ -39,7 +39,7 @@ class Token:
 
     def __str__(self):
         """Return the token value as displayable text."""
-        return str(self.val)
+        return str(self.raw_input)
 call_elegible={}
 
 def DFA(buffer, line_num=0, next_char=""):
@@ -47,7 +47,7 @@ def DFA(buffer, line_num=0, next_char=""):
     keywords = {
         "int", "boolean", "bool", "if", "else", "return", "while", "print",
         "for", "string", "class", "import", "float", "list", "Block", "array",
-        "inherits", "break", "continue",
+        "inherits", "break", "continue", "Null"
     }
     operators = {
         ">=", ">", "=", "==", "<", "<=", "!", "!=", "+", "-", "*", "%", "/",
